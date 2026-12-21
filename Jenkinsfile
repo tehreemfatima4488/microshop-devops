@@ -7,6 +7,13 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
+    parameters {
+        booleanParam(name: 'RUN_CLEANUP', defaultValue: true,
+                     description: 'Remove containers, images and Kubernetes resources at the end')
+        string(name: 'CLEANUP_DELAY_MIN', defaultValue: '10',
+               description: 'Minutes to wait before cleanup so the deployment and monitoring can be verified')
+    }
+
     environment {
         SERVICES = 'frontend product-service order-service'
     }
@@ -156,6 +163,29 @@ pipeline {
                         kubectl rollout status deployment/$s -n microshop --timeout=240s
                     done
                     kubectl get pods,svc,hpa -n microshop
+                '''
+            }
+        }
+
+        stage('Cleanup') {
+            when { expression { params.RUN_CLEANUP } }
+            steps {
+                echo "Waiting ${params.CLEANUP_DELAY_MIN} minute(s) before cleanup so the deployment and monitoring can be verified..."
+                sleep time: params.CLEANUP_DELAY_MIN.toInteger(), unit: 'MINUTES'
+                sh '''
+                    echo "--- Kubernetes cleanup ---"
+                    kubectl delete -f k8s/hpa.yaml --ignore-not-found
+                    kubectl delete -f k8s/apps.yaml --ignore-not-found
+                    kubectl delete -f k8s/postgres.yaml --ignore-not-found
+                    kubectl delete -f monitoring/grafana.yaml -f monitoring/prometheus.yaml --ignore-not-found
+                    kubectl delete deployment,service,serviceaccount -n kube-system -l app.kubernetes.io/name=kube-state-metrics --ignore-not-found
+                    kubectl delete clusterrole,clusterrolebinding -l app.kubernetes.io/name=kube-state-metrics --ignore-not-found
+                    echo "--- Docker cleanup ---"
+                    docker ps -aq --filter label=microshop-test | xargs -r docker rm -f
+                    docker ps -a --format '{{.ID}} {{.Image}}' | grep -i microshop | awk '{print $1}' | xargs -r docker rm -f
+                    docker images --format '{{.Repository}}:{{.Tag}}' | grep -i microshop | xargs -r docker rmi -f
+                    echo "--- Remaining Kubernetes resources ---"
+                    kubectl get all -A | grep -E "microshop|monitoring" || echo "No microshop/monitoring resources left"
                 '''
             }
         }
