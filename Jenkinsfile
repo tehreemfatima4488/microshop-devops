@@ -71,6 +71,26 @@ pipeline {
                 }
             }
         }
+
+        stage('Docker Build & Push') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                                                  usernameVariable: 'DH_USER',
+                                                  passwordVariable: 'DH_PASS')]) {
+                    sh '''
+                        echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
+                        for s in $SERVICES; do
+                            IMAGE=$DH_USER/microshop-$s
+                            docker build -t $IMAGE:$BUILD_NUMBER -t $IMAGE:latest \
+                                --build-arg VERSION=build-$BUILD_NUMBER $s
+                            docker push $IMAGE:$BUILD_NUMBER
+                            docker push $IMAGE:latest
+                        done
+                        docker logout
+                    '''
+                }
+            }
+        }
     }
 
     post {
