@@ -1,1 +1,1 @@
-# microshop-devops
+# MicroShop DevOps Project (CSC418)
