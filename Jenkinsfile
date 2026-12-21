@@ -56,7 +56,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    mkdir -p reports
+                    rm -rf reports && mkdir -p reports
                     pip install --quiet --user pytest
                     for s in $SERVICES; do
                         pip install --quiet --user -r $s/requirements.txt
@@ -88,6 +88,61 @@ pipeline {
                         done
                         docker logout
                     '''
+                }
+            }
+        }
+
+        stage('Functional Tests (Selenium)') {
+            environment {
+                DH = 'tehreem4488'
+                TEST_NET = "microshop-test-${env.BUILD_NUMBER}"
+            }
+            steps {
+                sh '''
+                    N=$TEST_NET
+                    L="--label microshop-test=$BUILD_NUMBER"
+                    docker network create $N
+
+                    docker run -d $L --name pg-$BUILD_NUMBER --network $N --network-alias postgres \
+                        -e POSTGRES_DB=microshop -e POSTGRES_USER=microshop -e POSTGRES_PASSWORD=microshop \
+                        postgres:16-alpine
+
+                    docker run -d $L --name product-$BUILD_NUMBER --network $N --network-alias product-service \
+                        -e DB_HOST=postgres $DH/microshop-product-service:$BUILD_NUMBER
+
+                    docker run -d $L --name order-$BUILD_NUMBER --network $N --network-alias order-service \
+                        -e DB_HOST=postgres -e PRODUCT_SERVICE_URL=http://product-service:5001 \
+                        $DH/microshop-order-service:$BUILD_NUMBER
+
+                    docker run -d $L --name frontend-$BUILD_NUMBER --network $N --network-alias frontend \
+                        -e PRODUCT_SERVICE_URL=http://product-service:5001 \
+                        -e ORDER_SERVICE_URL=http://order-service:5002 \
+                        $DH/microshop-frontend:$BUILD_NUMBER
+
+                    docker run -d $L --name selenium-$BUILD_NUMBER --network $N --network-alias selenium \
+                        --shm-size=1g selenium/standalone-chrome:latest
+
+                    mkdir -p reports/screenshots
+                    docker run --rm $L --network $N -u "$(id -u):$(id -g)" \
+                        -v "$WORKSPACE":/ws -w /ws/tests/functional \
+                        -e HOME=/tmp -e BASE_URL=http://frontend:5000 \
+                        -e SELENIUM_URL=http://selenium:4444/wd/hub \
+                        -e SCREENSHOT_DIR=/ws/reports/screenshots \
+                        python:3.12-slim sh -c "pip install --quiet --user -r requirements.txt && python wait_ready.py && python -m pytest -v --junitxml=/ws/reports/selenium.xml"
+                '''
+            }
+            post {
+                always {
+                    sh '''
+                        for n in frontend product order; do
+                            echo "--- last logs of $n-$BUILD_NUMBER ---"
+                            docker logs --tail 10 $n-$BUILD_NUMBER 2>&1 || true
+                        done
+                        docker ps -aq --filter label=microshop-test=$BUILD_NUMBER | xargs -r docker rm -f
+                        docker network rm $TEST_NET || true
+                    '''
+                    junit testResults: 'reports/selenium.xml', allowEmptyResults: true
+                    archiveArtifacts artifacts: 'reports/screenshots/**', allowEmptyArchive: true
                 }
             }
         }
