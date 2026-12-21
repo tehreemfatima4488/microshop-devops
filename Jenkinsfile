@@ -146,6 +146,19 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    kubectl apply -f k8s/postgres.yaml -f k8s/hpa.yaml
+                    sed "s#:latest#:$BUILD_NUMBER#" k8s/apps.yaml | kubectl apply -f -
+                    for s in $SERVICES; do
+                        kubectl rollout status deployment/$s -n microshop --timeout=240s
+                    done
+                    kubectl get pods,svc,hpa -n microshop
+                '''
+            }
+        }
     }
 
     post {

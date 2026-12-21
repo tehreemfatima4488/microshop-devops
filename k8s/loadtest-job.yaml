@@ -1,0 +1,24 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: locust-load
+  namespace: microshop
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: locust
+          image: locustio/locust
+          args: ["-f", "/mnt/locust/locustfile.py", "--headless", "-u", "30", "-r", "3", "-t", "4m", "--host", "http://product-service:5001", "--only-summary"]
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 400m, memory: 256Mi}
+          volumeMounts:
+            - name: script
+              mountPath: /mnt/locust
+      volumes:
+        - name: script
+          configMap:
+            name: locustfile
